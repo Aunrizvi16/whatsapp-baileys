@@ -112,7 +112,8 @@ async function handleMessage(s, msg) {
 function queueAiReply(s, msg) {
   const chatId = msg.from;
   if (!rules.aiAllowed(s.id, chatId)) {
-    console.log(`[${s.id}] no auto-reply to ${chatId}: ${rules.isPaused(s.id, chatId) ? 'paused because a person replied from the phone' : 'hourly reply limit reached'}`);
+    const who = s.names.get(chatId);
+    console.warn(`[${s.id}] Did not reply to ${who ? `${who} (${chatId.split('@')[0]})` : chatId.split('@')[0]}: ${rules.whyNoAiReply(s.id, chatId) || 'not allowed right now'}.`);
     return;
   }
   const p = s.aiChats.get(chatId) || {};

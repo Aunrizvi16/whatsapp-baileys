@@ -334,6 +334,25 @@ function aiAllowed(id, chatId, now = Date.now()) {
   return c.ai_times.length < rules.ai.maxRepliesPerHour;
 }
 
+// Why the AI is not replying to this chat right now, in plain words (null if it is allowed to).
+function whyNoAiReply(id, chatId, now = Date.now()) {
+  const rules = getRules(id);
+  if (!rules.enabled) return 'auto-replies are switched off for this business';
+  if (rules.mode !== 'ai') return 'this business uses fixed replies, not AI';
+  const c = chat(id, chatId);
+  if (isPaused(id, chatId, now)) {
+    const mins = Math.max(1, Math.ceil((c.paused_until - now) / 60000));
+    return `paused for ${mins} more minute${mins === 1 ? '' : 's'} because you replied from the phone (the pause is ${rules.pauseAfterHumanMinutes} minutes: change it under "Pause after I reply myself")`;
+  }
+  const times = (c.ai_times || []).filter((t) => now - t < 3600000).sort((a, b) => a - b);
+  const limit = rules.ai.maxRepliesPerHour;
+  if (times.length >= limit) {
+    const back = new Date(times[times.length - limit] + 3600000);
+    return `reached the limit of ${limit} AI replies per hour for this chat; it will reply again at ${back.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (to allow more, raise "Max replies per chat / hour" in the Features tab)`;
+  }
+  return null;
+}
+
 function noteAiReply(id, chatId, now = Date.now()) {
   const c = chat(id, chatId);
   c.ai_times = [...(c.ai_times || []).filter((t) => now - t < 3600000), now];
@@ -352,5 +371,5 @@ async function setEnabled(id, enabled) {
 
 module.exports = { setEnabled, isPaused,
   load, businessIds, getRules, publicRules, cleanRules, saveRules, deleteRules, decideReplies, canSendFixed,
-  aiAllowed, noteAiReply, pauseChat, fillPlaceholders, contactAllowed, DEFAULTS,
+  aiAllowed, whyNoAiReply, noteAiReply, pauseChat, fillPlaceholders, contactAllowed, DEFAULTS,
 };
