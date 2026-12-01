@@ -751,6 +751,16 @@ async function latestVersion(B) {
   return waVersion || null;
 }
 
+// The name on the phone under Settings > Linked devices. WhatsApp shows the first part
+// ("Mac OS" by default) as the name and picks the icon from the second ("Chrome").
+// WA_DEVICE_NAME sets the name; "{business}" in it becomes the business name. WhatsApp
+// stores it when the phone links, so a new name shows after the next QR scan.
+function deviceName(B, id) {
+  const [os, browser, version] = B.Browsers.macOS('Chrome');
+  const custom = (process.env.WA_DEVICE_NAME || '').replace(/\{business\}/g, id).trim().slice(0, 60);
+  return [custom || os, browser, version];
+}
+
 // Test hook: tests pass a fake socket factory (no real WhatsApp).
 let socketFactory = null;
 
@@ -774,7 +784,7 @@ async function connect(s) {
       ...(version ? { version } : {}),
       auth: { creds: state.creds, keys: B.makeCacheableSignalKeyStore(state.keys, logger) },
       logger,
-      browser: B.Browsers.macOS('Chrome'), // how the device is listed under "Linked devices"
+      browser: deviceName(B, s.id), // how the device is listed under "Linked devices"
       markOnlineOnConnect: false, // so the phone keeps getting notifications
       syncFullHistory: false, // only the phone's recent history, not everything
       connectTimeoutMs: 60000,

@@ -105,6 +105,7 @@ admins see everything. Cost is an estimate from your own price settings, not fro
 | `MONGODB_DB` | `whatsapp_baileys` | Use `whatsapp_automation` to share data with the old version (never run the same business on both) |
 | `AUTH_STORE` | `mongo` | Where WhatsApp logins are kept: MongoDB collection `wa_auth` (survives restarts without a disk), or `files` for `SESSIONS_DIR`. A login folder from an older version is copied into MongoDB automatically the first time |
 | `SESSIONS_DIR` | `./.baileys_auth` (Docker: `/data/sessions`) | Login folders (only with `AUTH_STORE=files`, or to import old ones) |
+| `WA_DEVICE_NAME` | `Mac OS` | Name shown on the phone under Linked devices; `{business}` becomes the business name. Applies from the next QR scan |
 | `KEEP_AWAKE_URL` | Render's `RENDER_EXTERNAL_URL` | The server visits `<url>/healthz` every `KEEP_AWAKE_MINUTES` (10) so free hosts don't put it to sleep. `off` turns it off |
 | `HISTORY_DAYS` | `14` | Older history from the phone is skipped |
 | `MESSAGE_RETENTION_DAYS` | `90` | Stored messages are deleted after this |
