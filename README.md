@@ -103,7 +103,9 @@ admins see everything. Cost is an estimate from your own price settings, not fro
 | Variable | Default | |
 |---|---|---|
 | `MONGODB_DB` | `whatsapp_baileys` | Use `whatsapp_automation` to share data with the old version (never run the same business on both) |
-| `SESSIONS_DIR` | `./.baileys_auth` (Docker: `/data/sessions`) | Login folders |
+| `AUTH_STORE` | `mongo` | Where WhatsApp logins are kept: MongoDB collection `wa_auth` (survives restarts without a disk), or `files` for `SESSIONS_DIR`. A login folder from an older version is copied into MongoDB automatically the first time |
+| `SESSIONS_DIR` | `./.baileys_auth` (Docker: `/data/sessions`) | Login folders (only with `AUTH_STORE=files`, or to import old ones) |
+| `KEEP_AWAKE_URL` | Render's `RENDER_EXTERNAL_URL` | The server visits `<url>/healthz` every `KEEP_AWAKE_MINUTES` (10) so free hosts don't put it to sleep. `off` turns it off |
 | `HISTORY_DAYS` | `14` | Older history from the phone is skipped |
 | `MESSAGE_RETENTION_DAYS` | `90` | Stored messages are deleted after this |
 | `BAILEYS_LOG` | `silent` | Baileys' own log level (`warn`, `info`, `debug`) |
@@ -119,6 +121,19 @@ admins see everything. Cost is an estimate from your own price settings, not fro
 | `API_URL_SECRET` | random | Signs media links; set it when running several servers |
 | `FFMPEG_PATH` | `ffmpeg` | For converting audio to voice notes (included in the Docker image) |
 | `ALLOW_PRIVATE_URLS` | off | `1` lets media links and webhooks point at private addresses |
+
+## Deploy (Render, free plan)
+
+`render.yaml` sets everything up: Render dashboard > **New** > **Blueprint** > pick this repo, then fill in
+`MONGODB_URI`, `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD`. Every push to `main` deploys.
+
+The free plan has no permanent disk and sleeps after 15 minutes without visits. Logins are kept in
+MongoDB, so restarts and deploys don't need a new QR scan, and the server visits its own address every
+10 minutes so it stays awake. MongoDB Atlas must allow connections from anywhere (`0.0.0.0/0` under
+Network Access), because Render's outgoing addresses change.
+
+The WhatsApp Web version is read live from web.whatsapp.com (WhatsApp refuses old versions with
+"405 Connection Failure" and no QR).
 
 ## Deploy (Railway)
 

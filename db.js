@@ -46,6 +46,7 @@ async function init() {
     apiKeys: db.collection('api_keys'), // keys for other systems (_id = hash of the key): one business each
     webhooks: db.collection('webhooks'), // where to send events (_id = uuid)
     webhookDeliveries: db.collection('webhook_deliveries'), // each event sent to each webhook, with retries
+    waAuth: db.collection('wa_auth'), // WhatsApp logins (one document per Baileys auth file; _id = business/name)
     apiIdem: db.collection('api_idempotency'), // replies kept per Idempotency-Key
   };
   await Promise.all([
@@ -64,6 +65,7 @@ async function init() {
     col.waMessages.createIndex({ business: 1, chat_id: 1, order: -1 }),
     col.waChats.createIndex({ business: 1, chat_id: 1 }, { unique: true }),
     col.waChats.createIndex({ business: 1, t: -1 }),
+    col.waAuth.createIndex({ business: 1, name: 1 }),
     col.aiUsage.createIndex({ business: 1, at: -1 }),
     ttlIndex(col.aiUsage, TTL_DAYS.usage),
     col.users.createIndex({ email: 1 }, { unique: true }),
@@ -418,6 +420,7 @@ async function deleteBusiness(business) {
     col.logs.deleteMany({ business }),
     col.waMessages.deleteMany({ business }),
     col.waChats.deleteMany({ business }),
+    col.waAuth.deleteMany({ business }),
     col.aiUsage.deleteMany({ business }),
     col.businesses.deleteOne({ _id: business }),
     col.apiKeys.deleteMany({ business }),
@@ -583,7 +586,31 @@ async function reserveIdem(business, key, now = Date.now()) {
 const finishIdem = (business, key, status, response) => col.apiIdem.updateOne({ business, key }, { $set: { state: 'done', status, response } });
 const releaseIdem = (business, key) => col.apiIdem.deleteOne({ business, key });
 
+// ---- WhatsApp logins (see authstore.js) ----
+
+async function authRead(business, names) {
+  const docs = await col.waAuth.find({ business, name: { $in: names } }, { projection: { name: 1, data: 1 } }).toArray();
+  return Object.fromEntries(docs.map((d) => [d.name, d.data]));
+}
+
+// items: [{ name, data (string, or null to delete), linked? }]
+async function authWrite(business, items) {
+  if (!items.length) return;
+  const at = new Date();
+  await col.waAuth.bulkWrite(items.map((it) => {
+    const _id = `${business}/${it.name}`;
+    if (it.data == null) return { deleteOne: { filter: { _id } } };
+    const set = { business, name: it.name, data: it.data, at };
+    if (it.linked !== undefined) set.linked = it.linked;
+    return { updateOne: { filter: { _id }, update: { $set: set }, upsert: true } };
+  }), { ordered: true });
+}
+
+const authDelete = (business) => col.waAuth.deleteMany({ business });
+const authLinked = async () => (await col.waAuth.find({ name: 'creds', linked: true }, { projection: { business: 1 } }).toArray()).map((d) => d.business);
+
 module.exports = {
+  authRead, authWrite, authDelete, authLinked,
   createApiKey, getApiKey, touchApiKey, listApiKeys, deleteApiKey,
   createWebhook, getWebhook, listWebhooks, activeWebhooks, updateWebhook, bumpWebhookFailures, deleteWebhook,
   addDelivery, claimDelivery, updateDelivery, recoverDeliveries, listDeliveries, getDelivery,

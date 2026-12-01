@@ -19,6 +19,7 @@ const db = require('./db');
 const webhooks = require('./webhooks');
 const media = require('./media');
 const apikeys = require('./apikeys');
+const authstore = require('./authstore');
 
 const DATA_DIR = path.resolve(process.env.SESSIONS_DIR || './.baileys_auth');
 const MAX_SESSIONS = Number(process.env.MAX_SESSIONS || 5);
@@ -720,17 +721,34 @@ function sessionDir(id) {
   return path.join(DATA_DIR, `session-${id}`);
 }
 
-// WhatsApp's current protocol version, looked up once (Baileys' built-in one can lag).
+// WhatsApp logins live in MongoDB (they survive restarts on hosts without a permanent
+// disk). AUTH_STORE=files keeps them in SESSIONS_DIR instead, as older versions did.
+const authInDb = () => db.isReady() && process.env.AUTH_STORE !== 'files';
+
+// WhatsApp Web's current version. WhatsApp refuses old versions with "405 Connection
+// Failure" and no QR (it began rejecting Baileys' built-in one on 2026-12-01), so it is read
+// live from web.whatsapp.com, with Baileys' published one as a fallback. Looked up again
+// every 6 hours, and straight away after a 405.
 let waVersion;
+let waVersionAt = 0;
+const VERSION_TTL_MS = 6 * 60 * 60 * 1000;
 async function latestVersion(B) {
-  if (waVersion !== undefined) return waVersion;
-  try {
-    const v = await Promise.race([B.fetchLatestBaileysVersion(), sleep(10000).then(() => null)]);
-    waVersion = v?.version || null;
-  } catch {
-    waVersion = null;
+  if (waVersion && Date.now() - waVersionAt < VERSION_TTL_MS) return waVersion;
+  const lookup = async (fn) => {
+    try {
+      const v = await Promise.race([fn(), sleep(10000).then(() => null)]);
+      return Array.isArray(v?.version) ? v.version : null;
+    } catch {
+      return null;
+    }
+  };
+  const found = (B.fetchLatestWaWebVersion && await lookup(B.fetchLatestWaWebVersion)) || await lookup(B.fetchLatestBaileysVersion);
+  if (found) {
+    if (String(found) !== String(waVersion)) console.log(`WhatsApp Web version ${found.join('.')}`);
+    waVersion = found;
+    waVersionAt = Date.now();
   }
-  return waVersion;
+  return waVersion || null;
 }
 
 // Test hook: tests pass a fake socket factory (no real WhatsApp).
@@ -742,8 +760,14 @@ async function connect(s) {
   if (socketFactory) {
     sock = socketFactory(s);
   } else {
-    fs.mkdirSync(sessionDir(s.id), { recursive: true });
-    const { state, saveCreds } = await B.useMultiFileAuthState(sessionDir(s.id));
+    let auth;
+    if (authInDb()) {
+      auth = await authstore.useMongoAuthState(s.id, B, { importFrom: sessionDir(s.id) });
+    } else {
+      fs.mkdirSync(sessionDir(s.id), { recursive: true });
+      auth = await B.useMultiFileAuthState(sessionDir(s.id));
+    }
+    const { state, saveCreds } = auth;
     const version = await latestVersion(B);
     if (!isCurrent(s)) return;
     sock = B.makeWASocket({
@@ -935,6 +959,7 @@ async function onConnection(s, sock, u) {
 
   const code = u.lastDisconnect?.error?.output?.statusCode;
   const reason = B.DisconnectReason[code] || (code ? `code ${code}` : 'connection closed');
+  if (code === 405) waVersionAt = 0; // version probably too old: look it up again on reconnect
   clearInterval(s.health);
   if (s.removed) return;
   const wasReady = s.status === 'ready';
@@ -994,7 +1019,7 @@ async function relaunch(s, { phone = s.phone, attempt = 1, newLogin = s.newLogin
   if (wipe) {
     console.log(`[${s.id}] clearing the saved login and starting fresh`);
     await sleep(500);
-    removeSessionFiles(s.id);
+    await removeSessionFiles(s.id);
   }
   if (sessions.get(s.id) === s) sessions.delete(s.id);
   const next = startSession(s.id, { phone, attempt, newLogin });
@@ -1129,6 +1154,7 @@ function normalizePhone(phone) {
 
 // A finished link leaves creds.json with "registered": true (or a "me" entry).
 function isLinked(id) {
+  if (authInDb()) return authstore.isLinked(id);
   try {
     const creds = JSON.parse(fs.readFileSync(path.join(sessionDir(id), 'creds.json'), 'utf8'));
     return !!(creds.registered || creds.me);
@@ -1137,7 +1163,11 @@ function isLinked(id) {
   }
 }
 
-function removeSessionFiles(id) {
+// Delete the saved login: the MongoDB copy and any folder on disk.
+async function removeSessionFiles(id) {
+  if (db.isReady()) {
+    try { await authstore.removeLogin(id); } catch (e) { console.error(`[${id}] could not delete the saved login:`, e.message); }
+  }
   try {
     fs.rmSync(sessionDir(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   } catch (e) {
@@ -1158,7 +1188,7 @@ async function stopSession(id, { logout }) {
     if (sessions.get(id) === s) sessions.delete(id);
   }
   await sleep(500);
-  removeSessionFiles(id);
+  await removeSessionFiles(id);
 }
 
 // Log out: WhatsApp unlinks this device, and the same card starts over with a fresh QR
@@ -1193,6 +1223,7 @@ async function restoreSessions() {
     .filter((e) => e.isDirectory() && e.name.startsWith('session-'))
     .map((e) => e.name.slice('session-'.length));
   let known = [];
+  if (authInDb()) await authstore.loadLinked().catch((e) => console.error('Could not read saved logins:', e.message));
   if (db.isReady()) {
     for (const id of [...onDisk, ...rules.businessIds()]) await db.addBusiness(id).catch(() => {});
     known = await db.listBusinesses();

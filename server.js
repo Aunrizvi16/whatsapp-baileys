@@ -308,8 +308,26 @@ connectDb().then(async () => {
     Promise.resolve(wa.restoreSessions())
       .then(() => superAdmin && db.assignUnownedBusinesses(superAdmin.id)) // cards found on disk
       .catch((e) => console.error('Restoring sessions failed:', e.message));
+    keepAwake();
   });
 });
+
+// Free hosts like Render put a web service to sleep after ~15 minutes without visits, which
+// would drop the WhatsApp connections. Visiting our own public address every 10 minutes
+// counts as a visit. Render sets RENDER_EXTERNAL_URL; KEEP_AWAKE_URL works anywhere, and
+// KEEP_AWAKE_URL=off turns it off.
+function keepAwake() {
+  const base = process.env.KEEP_AWAKE_URL || process.env.RENDER_EXTERNAL_URL;
+  if (!base || base === 'off') return;
+  const url = `${base.replace(/\/+$/, '')}/healthz`;
+  const every = Number(process.env.KEEP_AWAKE_MINUTES || 10) * 60000;
+  console.log(`Keep-awake: visiting ${url} every ${every / 60000} min`);
+  setInterval(() => {
+    fetch(url, { signal: AbortSignal.timeout(30000) })
+      .then((r) => { if (!r.ok) console.warn(`Keep-awake visit got HTTP ${r.status}`); })
+      .catch((e) => console.warn('Keep-awake visit failed:', e.message));
+  }, every).unref();
+}
 
 // Last line of defense: one broken session must never take down the others.
 process.on('unhandledRejection', (e) => console.error('Unhandled error:', e?.message || e));

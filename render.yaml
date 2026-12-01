@@ -1,0 +1,22 @@
+# Render Blueprint: Dashboard > New > Blueprint > pick this repo.
+# Render asks for the values marked sync: false when the Blueprint is created.
+services:
+  - type: web
+    name: whatsapp-baileys
+    runtime: docker
+    plan: free
+    region: singapore # closest Render region to Pakistan
+    branch: main
+    autoDeploy: true # every push to main deploys
+    healthCheckPath: /healthz
+    envVars:
+      - key: MONGODB_URI
+        sync: false
+      - key: SUPER_ADMIN_EMAIL
+        sync: false
+      - key: SUPER_ADMIN_PASSWORD
+        sync: false
+      - key: MAX_SESSIONS
+        value: "5"
+      # WhatsApp logins are kept in MongoDB (the free plan has no permanent disk), and the
+      # server visits its own address every 10 minutes so Render doesn't put it to sleep.
