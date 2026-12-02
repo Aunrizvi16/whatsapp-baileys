@@ -734,21 +734,40 @@ let waVersion;
 let waVersionAt = 0;
 const VERSION_TTL_MS = 6 * 60 * 60 * 1000;
 async function latestVersion(B) {
+  const forced = (process.env.WA_VERSION || '').split('.').map(Number);
+  if (forced.length === 3 && forced.every((n) => Number.isInteger(n) && n >= 0)) return forced;
   if (waVersion && Date.now() - waVersionAt < VERSION_TTL_MS) return waVersion;
-  const lookup = async (fn) => {
+  // Only a version read live counts: on failure Baileys hands back its built-in one
+  // (with isLatest false), which is exactly the one WhatsApp refuses.
+  let found = null;
+  for (let i = 0; i < 3 && !found; i++) {
+    if (i) await sleep(2000 * i);
     try {
-      const v = await Promise.race([fn(), sleep(10000).then(() => null)]);
-      return Array.isArray(v?.version) ? v.version : null;
-    } catch {
-      return null;
+      const v = await Promise.race([B.fetchLatestWaWebVersion(), sleep(15000).then(() => null)]);
+      if (Array.isArray(v?.version) && !v.error && v.isLatest !== false) found = v.version;
+      else if (v?.error) console.warn(`Could not read the WhatsApp Web version (try ${i + 1}): ${v.error.message || v.error}`);
+    } catch (e) {
+      console.warn(`Could not read the WhatsApp Web version (try ${i + 1}): ${e.message}`);
     }
-  };
-  const found = (B.fetchLatestWaWebVersion && await lookup(B.fetchLatestWaWebVersion)) || await lookup(B.fetchLatestBaileysVersion);
+  }
   if (found) {
     if (String(found) !== String(waVersion)) console.log(`WhatsApp Web version ${found.join('.')}`);
     waVersion = found;
     waVersionAt = Date.now();
+    db.isReady() && db.saveWaVersion(found).catch(() => {});
+    return waVersion;
   }
+  // Live lookup failed: keep what we had, else the last good one saved in MongoDB,
+  // else Baileys' built-in one. Try live again in 5 minutes.
+  if (!waVersion && db.isReady()) {
+    const saved = await db.getWaVersion().catch(() => null);
+    if (saved) { waVersion = saved; console.log(`WhatsApp Web version ${saved.join('.')} (last good one, from MongoDB)`); }
+  }
+  if (!waVersion) {
+    const builtIn = (await B.fetchLatestBaileysVersion().catch(() => null))?.version;
+    if (builtIn) { waVersion = builtIn; console.warn(`WhatsApp Web version ${builtIn.join('.')} (Baileys' built-in one; WhatsApp may refuse it)`); }
+  }
+  waVersionAt = Date.now() - VERSION_TTL_MS + 5 * 60 * 1000;
   return waVersion || null;
 }
 
@@ -1711,7 +1730,7 @@ module.exports = {
   sendApi, messageInfo, messageMedia, listMessages, listApiContacts, businessInfo, setOrderStatus, MESSAGE_TYPES: TYPES,
   listSessions, getSession, shutdown, view, toHistory,
   _test: {
-    sessions, runAiReply, handleManagerMessage, typingTimeMs, webView, toRecord, toMessage, readContent, baileys,
+    sessions, runAiReply, handleManagerMessage, typingTimeMs, webView, toRecord, toMessage, readContent, baileys, latestVersion, resetVersion: () => { waVersion = undefined; waVersionAt = 0; },
     setSocketFactory: (f) => { socketFactory = f; },
     setDownloader: (f) => { downloader = f; },
   }, // for automated tests only

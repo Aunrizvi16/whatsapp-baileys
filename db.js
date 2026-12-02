@@ -609,7 +609,12 @@ async function authWrite(business, items) {
 const authDelete = (business) => col.waAuth.deleteMany({ business });
 const authLinked = async () => (await col.waAuth.find({ name: 'creds', linked: true }, { projection: { business: 1 } }).toArray()).map((d) => d.business);
 
+// The last WhatsApp Web version read live (kept for restarts when the lookup fails).
+const saveWaVersion = (version) => col.counters.updateOne({ _id: 'wa_web_version' }, { $set: { version, at: new Date() } }, { upsert: true });
+const getWaVersion = async () => (await col.counters.findOne({ _id: 'wa_web_version' }))?.version || null;
+
 module.exports = {
+  saveWaVersion, getWaVersion,
   authRead, authWrite, authDelete, authLinked,
   createApiKey, getApiKey, touchApiKey, listApiKeys, deleteApiKey,
   createWebhook, getWebhook, listWebhooks, activeWebhooks, updateWebhook, bumpWebhookFailures, deleteWebhook,

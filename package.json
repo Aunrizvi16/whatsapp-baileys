@@ -8,7 +8,8 @@
     "test": "node test/run-all.js",
     "test:auth": "node test/auth-test.js",
     "test:api": "node test/api-test.js",
-    "test:authstore": "node test/authstore-test.js"
+    "test:authstore": "node test/authstore-test.js",
+    "test:version": "node test/version-test.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
