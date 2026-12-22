@@ -775,9 +775,11 @@ async function latestVersion(B) {
 // ("Mac OS" by default) as the name and picks the icon from the second ("Chrome").
 // WA_DEVICE_NAME sets the name; "{business}" in it becomes the business name. WhatsApp
 // stores it when the phone links, so a new name shows after the next QR scan.
-function deviceName(B, id) {
+// Code login (pairing code) keeps the standard "Mac OS" name: the phone checks that name
+// and rejects the code at once with "check the phone number" when it is a custom one.
+function deviceName(B, id, codeLogin = false) {
   const [os, browser, version] = B.Browsers.macOS('Chrome');
-  const custom = (process.env.WA_DEVICE_NAME || '').replace(/\{business\}/g, id).trim().slice(0, 60);
+  const custom = codeLogin ? '' : (process.env.WA_DEVICE_NAME || '').replace(/\{business\}/g, id).trim().slice(0, 60);
   return [custom || os, browser, version];
 }
 
@@ -804,7 +806,7 @@ async function connect(s) {
       ...(version ? { version } : {}),
       auth: { creds: state.creds, keys: B.makeCacheableSignalKeyStore(state.keys, logger) },
       logger,
-      browser: deviceName(B, s.id), // how the device is listed under "Linked devices"
+      browser: deviceName(B, s.id, !!s.phone), // how the device is listed under "Linked devices"
       markOnlineOnConnect: false, // so the phone keeps getting notifications
       syncFullHistory: false, // only the phone's recent history, not everything
       connectTimeoutMs: 60000,
@@ -1161,10 +1163,8 @@ async function restartSession(id, phone) {
   const onLoginScreen = isCurrent(s) && s.pageReady && ['qr', 'code', 'requesting_code'].includes(s.status);
   if (phone !== undefined && onLoginScreen) {
     if (phone) {
-      s.phone = normalizePhone(phone);
-      s.codeRequested = true;
-      s.requestCode();
-      return view(s);
+      // A new connection, so WhatsApp sees the device name that code login needs.
+      return view(await relaunch(s, { phone: normalizePhone(phone) }));
     }
     s.phone = null;
     s.codeRequested = false;

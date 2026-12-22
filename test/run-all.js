@@ -124,7 +124,11 @@ async function step(name, fn) {
     });
 
     await step('switch to pairing code and back to QR', async () => {
+      // Code login opens a fresh connection (standard device name), which sends its own QR event.
+      const before = sock();
       await wa.restartSession('shop', '923000000001');
+      await until(() => sock() !== before, 5000, 'new socket');
+      sock().ev.emit('connection.update', { qr: '2@fake-qr-ref,abc,def' });
       await until(() => wa.getSession('shop').status === 'code', 5000, 'code status');
       assert.strictEqual(wa.getSession('shop').code, 'ABCD-1234');
       await wa.restartSession('shop', null);
